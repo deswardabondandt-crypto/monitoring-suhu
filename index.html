@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Monitoring Suhu by Bondan</title>
+<meta name="claude:search" content="Dashboard monitoring suhu, kelembaban udara, dan intensitas cahaya dari ESP32 dengan sensor DHT11 dan LDR. Menampilkan angka terkini, grafik 60 pembacaan terakhir, serta nilai min, rata-rata, dan maks. Ada mode demo dengan data simulasi. Mirip dashboard IoT atau weather station sederhana.">
+<style>
+  :root{
+    --paper:#eef1f3; --track:#e5eaee; --card:#ffffff; --ink:#12212b; --muted:#5d6e7a; --line:#d3dbe0;
+    --heat:#d9481f; --water:#1f78b4; --sun:#c98a00; --ok:#2e8b57; --bad:#c0392b;
+    --font:"Bricolage Grotesque","Segoe UI",system-ui,-apple-system,Roboto,sans-serif;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--font);line-height:1.5}
+  .wrap{max-width:1040px;margin:0 auto;padding:28px 18px 48px}
+  header{display:flex;flex-wrap:wrap;gap:16px;justify-content:space-between;align-items:flex-end;margin-bottom:22px}
+  h1{margin:0;font-size:clamp(1.5rem,3.6vw,2.2rem);letter-spacing:-.02em;line-height:1.15}
+  .sub{margin:4px 0 0;color:var(--muted);font-size:.95rem}
+  .conn{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+  .conn label{font-size:.85rem;color:var(--muted)}
+  input[type=text]{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:6px;width:150px;background:var(--card);color:var(--ink)}
+  button{font:inherit;padding:8px 14px;border-radius:6px;border:1px solid var(--ink);background:var(--ink);color:var(--paper);cursor:pointer}
+  button.alt{background:var(--card);color:var(--ink)}
+  button:focus-visible,input:focus-visible{outline:3px solid #7fb5dd;outline-offset:2px}
+  .status{display:flex;align-items:center;gap:8px;font-size:.9rem;margin-bottom:18px;color:var(--muted)}
+  .dot{width:10px;height:10px;border-radius:50%;background:var(--muted)}
+  .dot.on{background:var(--ok)} .dot.off{background:var(--bad)} .dot.demo{background:var(--sun)}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:20px;border-top-width:5px}
+  .card.t{border-top-color:var(--heat)} .card.h{border-top-color:var(--water)} .card.l{border-top-color:var(--sun)}
+  .card h2{margin:0;font-size:1rem;font-weight:600}
+  .card .src{color:var(--muted);font-size:.82rem;margin:0 0 10px}
+  .val{font-size:3.6rem;font-weight:700;letter-spacing:-.03em;line-height:1;margin:6px 0 2px}
+  .val small{font-size:1.4rem;font-weight:500;color:var(--muted);margin-left:2px}
+  .t .val{color:var(--heat)} .h .val{color:var(--water)} .l .val{color:var(--sun)}
+  .state{font-weight:600;margin:0 0 12px}
+  .bar{height:8px;background:var(--track);border-radius:4px;overflow:hidden;margin-bottom:12px}
+  .bar i{display:block;height:100%;width:0;transition:width .5s}
+  .t .bar i{background:var(--heat)} .h .bar i{background:var(--water)} .l .bar i{background:var(--sun)}
+  canvas{width:100%;height:70px;display:block}
+  .stats{display:flex;justify-content:space-between;font-size:.85rem;color:var(--muted);margin-top:8px}
+  .stats b{color:var(--ink)}
+  footer{margin-top:22px;color:var(--muted);font-size:.85rem}
+  @media (prefers-reduced-motion:reduce){.bar i{transition:none}}
+  :root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+  html{scroll-padding-top:env(safe-area-inset-top,0px)}
+  .by{margin:2px 0 0;font-size:.8rem;color:var(--muted)}
+  @media (prefers-color-scheme:dark){
+    :root:not([data-theme="light"]){--paper:#0f1a21;--track:#2a3b46;--card:#17252e;--ink:#e8eef2;--muted:#93a4b0;--line:#2a3b46;--heat:#ff7a4d;--water:#4fa8e0;--sun:#e8b020;--ok:#4cc38a;--bad:#ff7b6b}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Monitor suhu, kelembaban, dan cahaya</h1>
+      <p class="sub">Data langsung dari ESP32 dengan sensor DHT11 dan LDR</p>
+      <p class="by">by Bondan</p>
+    </div>
+    <div class="conn">
+      <label for="ip">IP ESP32</label>
+      <input id="ip" type="text" placeholder="192.168.1.50" inputmode="decimal">
+      <button id="connect">Hubungkan</button>
+      <button id="demo" class="alt">Mode demo</button>
+    </div>
+  </header>
+
+  <div class="status"><span id="dot" class="dot"></span><span id="statusText">Belum terhubung. Isi IP ESP32 lalu tekan Hubungkan.</span></div>
+
+  <main class="grid">
+    <section class="card t" aria-label="Suhu">
+      <h2>Suhu</h2><p class="src">Sensor DHT11</p>
+      <div class="val"><span id="vt">--</span><small>°C</small></div>
+      <p class="state" id="st">Menunggu data</p>
+      <div class="bar"><i id="bt"></i></div>
+      <canvas id="ct"></canvas>
+      <div class="stats"><span>Min <b id="mint">--</b></span><span>Rata-rata <b id="avgt">--</b></span><span>Maks <b id="maxt">--</b></span></div>
+    </section>
+
+    <section class="card h" aria-label="Kelembaban">
+      <h2>Kelembaban udara</h2><p class="src">Sensor DHT11</p>
+      <div class="val"><span id="vh">--</span><small>%</small></div>
+      <p class="state" id="sh">Menunggu data</p>
+      <div class="bar"><i id="bh"></i></div>
+      <canvas id="ch"></canvas>
+      <div class="stats"><span>Min <b id="minh">--</b></span><span>Rata-rata <b id="avgh">--</b></span><span>Maks <b id="maxh">--</b></span></div>
+    </section>
+
+    <section class="card l" aria-label="Cahaya">
+      <h2>Intensitas cahaya</h2><p class="src">Sensor LDR</p>
+      <div class="val"><span id="vl">--</span><small>%</small></div>
+      <p class="state" id="sl">Menunggu data</p>
+      <div class="bar"><i id="bl"></i></div>
+      <canvas id="cl"></canvas>
+      <div class="stats"><span>Min <b id="minl">--</b></span><span>Rata-rata <b id="avgl">--</b></span><span>Maks <b id="maxl">--</b></span></div>
+    </section>
+  </main>
+
+  <footer>Pembaruan terakhir: <span id="last">-</span>. Data diambil setiap 2 detik dan grafik menyimpan 60 pembacaan terakhir.</footer>
+</div>
+
+<script>
+const MAX = 60, INTERVAL = 2000;
+const hist = { t: [], h: [], l: [] };
+const colors = { t: "#d9481f", h: "#1f78b4", l: "#c98a00" };
+let timer = null, mode = "idle", ip = "";
+
+try { ip = localStorage.getItem("esp32ip") || ""; } catch (e) {}
+document.getElementById("ip").value = ip;
+
+const $ = id => document.getElementById(id);
+
+function setStatus(kind, text) {
+  $("dot").className = "dot " + kind;
+  $("statusText").textContent = text;
+}
+
+function label(key, v) {
+  if (key === "t") return v < 24 ? "Sejuk" : v < 30 ? "Nyaman" : v < 35 ? "Hangat" : "Panas";
+  if (key === "h") return v < 40 ? "Kering" : v < 70 ? "Nyaman" : "Lembap";
+  return v < 25 ? "Gelap" : v < 50 ? "Redup" : v < 75 ? "Terang" : "Sangat terang";
+}
+
+function spark(canvasId, arr, color, lo, hi) {
+  const c = $(canvasId), r = window.devicePixelRatio || 1;
+  const w = c.clientWidth, h = c.clientHeight;
+  c.width = w * r; c.height = h * r;
+  const g = c.getContext("2d"); g.scale(r, r); g.clearRect(0, 0, w, h);
+  if (arr.length < 2) return;
+  let min = Math.min(...arr), max = Math.max(...arr);
+  min = Math.min(min, lo); max = Math.max(max, hi);
+  const pad = 6, step = (w - 2 * pad) / (MAX - 1);
+  const x = i => pad + (MAX - arr.length + i) * step;
+  const y = v => h - pad - ((v - min) / (max - min || 1)) * (h - 2 * pad);
+  g.beginPath();
+  arr.forEach((v, i) => i ? g.lineTo(x(i), y(v)) : g.moveTo(x(i), y(v)));
+  g.strokeStyle = color; g.lineWidth = 2; g.lineJoin = "round"; g.stroke();
+  g.lineTo(x(arr.length - 1), h); g.lineTo(x(0), h); g.closePath();
+  g.globalAlpha = .12; g.fillStyle = color; g.fill(); g.globalAlpha = 1;
+}
+
+function push(key, v) {
+  hist[key].push(v);
+  if (hist[key].length > MAX) hist[key].shift();
+}
+
+function render(key, v, range, barMax, canvasId, digits) {
+  const a = hist[key];
+  $("v" + key).textContent = v.toFixed(digits);
+  $("s" + key).textContent = label(key, v);
+  $("b" + key).style.width = Math.max(0, Math.min(100, v / barMax * 100)) + "%";
+  $("min" + key).textContent = Math.min(...a).toFixed(digits);
+  $("max" + key).textContent = Math.max(...a).toFixed(digits);
+  $("avg" + key).textContent = (a.reduce((s, n) => s + n, 0) / a.length).toFixed(digits);
+  spark(canvasId, a, colors[key], range[0], range[1]);
+}
+
+function update(d) {
+  if (typeof d.suhu === "number" && !isNaN(d.suhu)) { push("t", d.suhu); render("t", d.suhu, [20, 40], 50, "ct", 1); }
+  if (typeof d.kelembaban === "number" && !isNaN(d.kelembaban)) { push("h", d.kelembaban); render("h", d.kelembaban, [30, 90], 100, "ch", 0); }
+  if (typeof d.cahaya === "number" && !isNaN(d.cahaya)) { push("l", d.cahaya); render("l", d.cahaya, [0, 100], 100, "cl", 0); }
+  $("last").textContent = new Date().toLocaleTimeString("id-ID");
+}
+
+let demoState = { t: 29, h: 65, l: 55 };
+function demoData() {
+  const walk = (v, s, lo, hi) => Math.max(lo, Math.min(hi, v + (Math.random() - .5) * s));
+  demoState.t = walk(demoState.t, 0.8, 24, 36);
+  demoState.h = walk(demoState.h, 3, 35, 90);
+  demoState.l = walk(demoState.l, 10, 0, 100);
+  return { suhu: demoState.t, kelembaban: demoState.h, cahaya: demoState.l };
+}
+
+async function poll() {
+  if (mode === "demo") { update(demoData()); return; }
+  const ctrl = new AbortController();
+  const to = setTimeout(() => ctrl.abort(), 4000);
+  try {
+    const res = await fetch("http://" + ip + "/data", { signal: ctrl.signal, cache: "no-store" });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const d = await res.json();
+    update(d);
+    setStatus("on", "Terhubung ke ESP32 di " + ip);
+  } catch (e) {
+    setStatus("off", "Tidak bisa terhubung ke " + ip + ". Pastikan laptop dan ESP32 satu WiFi, lalu cek IP-nya.");
+  } finally { clearTimeout(to); }
+}
+
+function start(newMode) {
+  clearInterval(timer);
+  mode = newMode;
+  for (const k in hist) hist[k] = [];
+  poll();
+  timer = setInterval(poll, INTERVAL);
+}
+
+$("connect").onclick = () => {
+  ip = $("ip").value.trim().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+  if (!ip) { setStatus("off", "IP ESP32 belum diisi."); return; }
+  if (location.protocol === "https:") { setStatus("off", "Halaman ini dibuka lewat link https, jadi browser tidak mengizinkan mengambil data dari ESP32. Untuk data asli, buka versi file lokal."); return; }
+  try { localStorage.setItem("esp32ip", ip); } catch (e) {}
+  setStatus("", "Menghubungkan ke " + ip + "...");
+  start("live");
+};
+$("demo").onclick = () => {
+  setStatus("demo", "Mode demo: data di bawah adalah simulasi, bukan dari sensor.");
+  start("demo");
+};
+window.addEventListener("resize", () => {
+  spark("ct", hist.t, colors.t, 20, 40); spark("ch", hist.h, colors.h, 30, 90); spark("cl", hist.l, colors.l, 0, 100);
+});
+if (location.protocol === "https:") $("demo").click();
+</script>
+</body>
+</html>
